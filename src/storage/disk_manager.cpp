@@ -148,7 +148,7 @@ void DiskManager::destroy_file(const std::string& path) {
     // 调用unlink()函数
     // 注意不能删除未关闭的文件
 
-    auto it = path2fd_.find(path);
+    auto it = path2fd_.find(path); //从映射map里面寻找，映射关系存在，就证明已经打开了
     if (it != path2fd_.end()) {
         throw InternalError(
             "DiskManager::destroy_file: file is still open");
@@ -156,7 +156,7 @@ void DiskManager::destroy_file(const std::string& path) {
 
     if (unlink(path.c_str()) == -1) {
         if (errno == ENOENT) {
-            throw FileNotFoundError(path);   // 文件不存在
+            throw FileNotFoundError(path);   // 错误码判断文件是否存在
         }
         throw UnixError();
     }

@@ -10,15 +10,14 @@
 
 **github链接**:
 [github项目链接](https://github.com/OnlookerYi/rucbase-lab)
-[实验报告md文件链接](https://github.com/OnlookerYi/rucbase-lab/docs/rucbase-lab_report.md)
-[读代码时的coding认识链接](https://github.com/OnlookerYi/rucbase-lab/docs/learning.md)
+[实验报告md文件链接](https://github.com/OnlookerYi/rucbase-lab/blob/main/docs/rucbase-lab_report.md)
+[读代码时的coding认识链接](https://github.com/OnlookerYi/rucbase-lab/blob/main/docs/learning.md)
 
 ## 一．开发环境与开发工具
 
-- 操作系统：Linux
+- 操作系统：Windows + WSL2
 - 开发语言：C++
 - 构建工具：CMake，使用仓库提供的 debug preset
-- 测试框架：GoogleTest
 - 主要模块：`DiskManager`、`LRUReplacer`、`BufferPoolManager`
 
 ### 具体实验目的
@@ -65,6 +64,7 @@ if (bytes_read != num_bytes) {
 }
 ```
 
+**allocate_page():**
 页面编号按文件分别维护，返回旧计数后自增：
 
 ```cpp
@@ -73,17 +73,17 @@ assert(fd >= 0 && fd < MAX_FD);
 return fd2pageno_[fd]++;
 ```
 
-路径存在性通过 `stat()` 及普通文件类型判断。创建时使用排他标志，确保不会意外覆盖已经存在的文件：
-
+**stat():**
+路径存在性通过 `stat()` 及普通文件类型判断。
 ```cpp
 // 用struct stat获取文件信息
 struct stat st;
 return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
 ```
 
+**create_file():**
+创建时使用排他标志，确保不会意外覆盖已经存在的文件：
 ```cpp
-// 调用open()函数，使用O_CREAT模式
-// 注意不能重复创建相同文件
 if (path2fd_.count(path)) {
     throw FileExistsError(path);
 }
@@ -99,8 +99,9 @@ if (fd == -1) {
 close(fd);
 ```
 
-打开文件需要更新两个方向的映射；关闭前检查文件确实处于打开状态，关闭后清除映射和页号计数：
 
+**open_file():**
+打开文件需要更新两个方向的映射；
 ```cpp
 // 调用open()函数，使用O_RDWR模式
 // 注意不能重复打开相同文件，并且需要更新文件打开列表
@@ -120,9 +121,9 @@ fd2path_[fd] = path;    // 建立文件描述符到路劲的映射
 return fd;
 ```
 
+**close_file():**
+关闭前检查文件确实处于打开状态，关闭后清除映射和页号计数：
 ```cpp
-// 调用close()函数
-// 注意不能关闭未打开的文件，并且需要更新文件打开列表
 auto it = fd2path_.find(fd);
 if (it == fd2path_.end()) {
     throw InternalError("DiskManager::close_file: file is not open");
@@ -133,29 +134,35 @@ path2fd_.erase(it->second); // 删除路径到文件描述符的映射
 fd2path_.erase(it);         // 删除文件描述符到路径的映射
 ```
 
-删除前检查路径未处于打开状态，再调用 `unlink()`：
 
+**destroy_file():**
+删除前检查路径未处于打开状态，再调用 `unlink()`：
 ```cpp
-// 调用unlink()函数
-// 注意不能删除未关闭的文件
-auto it = path2fd_.find(path);
+auto it = path2fd_.find(path); //从映射map里面寻找，映射关系存在，就证明已经打开了
 if (it != path2fd_.end()) {
     throw InternalError("DiskManager::destroy_file: file is still open");
 }
 if (unlink(path.c_str()) == -1) {
     if (errno == ENOENT) {
-        throw FileNotFoundError(path);
+        throw FileNotFoundError(path); // 错误码判断文件是否存在
     }
     throw UnixError();
 }
 ```
 
-`write_page()`、`read_page()`、`allocate_page()`、`is_file()`、`create_file()`、`open_file()`、`close_file()`、`destroy_file()`。完整实现见 [disk_manager.cpp](./src/storage/disk_manager.cpp)。
+`write_page()`、`read_page()`、`allocate_page()`、`is_file()`、`create_file()`、`open_file()`、`close_file()`、`destroy_file()`。完整实现见 [disk_manager.cpp](https://github.com/OnlookerYi/rucbase-lab/blob/main/src/storage/disk_manager.cpp)。
 
 #### 任务 1.2：缓冲池替换策略
 
 替换器只跟踪当前未固定、可被淘汰的帧。实现使用双向链表保存淘汰顺序，并用哈希表记录帧号对应的链表迭代器，便于 `pin()` 时快速移除。链表首部是最早取消固定的帧，尾部是最近取消固定的帧。
 
+构造函数记录候选集合的最大容量：
+
+```cpp
+LRUReplacer::LRUReplacer(size_t num_pages) { max_size_ = num_pages; }
+```
+
+**victim()**
 `victim()` 在候选链表非空时取出首部帧，并同步删除哈希表记录：
 
 ```cpp
@@ -180,20 +187,8 @@ bool LRUReplacer::victim(frame_id_t* frame_id) {
 }
 ```
 
-`pin()` 若找到目标帧，就从链表和哈希表中移除；`unpin()` 若该帧尚未在候选集中，则放到链表尾部并登记其迭代器。`victim()`、`pin()` 和 `unpin()` 使用互斥锁保护共享状态，避免并发修改链表和哈希表。
-
-涉及的实验接口：构造函数、`victim()`、`pin()`、`unpin()`。完整实现见 [lru_replacer.cpp](./src/replacer/lru_replacer.cpp)
-
-**其他替换接口的关键代码和原注释**
-
-构造函数记录候选集合的最大容量：
-
-```cpp
-LRUReplacer::LRUReplacer(size_t num_pages) { max_size_ = num_pages; }
-```
-
+**pin(...):**
 固定帧时从候选集合移除。哈希表提供链表迭代器，所以不需要遍历链表查找对应节点：
-**pin(...)**
 ```cpp
 // 固定指定id的frame
 // 在数据结构中移除该frame
@@ -205,8 +200,9 @@ if (it != LRUhash_.end()) {
 }
 ```
 
-取消固定时进行去重，再把帧放到最近取消固定的一端；互斥锁覆盖链表和哈希表的整个更新过程：
-**unpin(...)**
+
+**unpin(...):**
+取消固定时进行去重，再把帧放到最近取消固定的一端(因为unpin就意味着刚使用完所以取消了固定, 也就意味着最新使用, 所以放淘汰列表尾部)；互斥锁覆盖链表和哈希表的整个更新过程：
 ```cpp
 //  支持并发锁
 //  选择一个frame取消固定
@@ -222,6 +218,10 @@ if (LRUlist_.size() >= max_size_) {
 LRUlist_.push_back(frame_id);                      // 放到最近使用端(尾部back)
 LRUhash_[frame_id] = std::prev(LRUlist_.end());    // 记录它的位置
 ```
+
+总而言之。`pin()` 若找到目标帧，就从链表和哈希表中移除；`unpin()` 若该帧尚未在候选集中，则放到链表尾部并登记其迭代器。`victim()`、`pin()` 和 `unpin()` 使用互斥锁保护共享状态，避免并发修改链表和哈希表。
+
+涉及的实验接口：构造函数、`victim()`、`pin()`、`unpin()`。完整实现见链接 [lru_replacer.cpp](https://github.com/OnlookerYi/rucbase-lab/blob/main/src/replacer/lru_replacer.cpp)
 
 #### 任务 1.3：缓冲池管理器
 
@@ -241,8 +241,9 @@ BufferPoolManager(size_t pool_size, DiskManager* disk_manager)
 }
 ```
 
+
+**find_victim_page(...):**
 帧选择的关键逻辑为：
-**find_victim_page(...)**
 ```cpp
 if (!free_list_.empty()) {
     *frame_id = free_list_.front(); // 取空闲帧
@@ -252,16 +253,8 @@ if (!free_list_.empty()) {
 return replacer_->victim(frame_id);   // free_list 空 → 让 LRU 挑一个
 ```
 
-`new_page()` 申请新的磁盘页号，将选中的帧绑定到新页面并固定；`fetch_page()` 先查页表，命中时增加 `pin_count_`，未命中时申请帧、处理旧页并从磁盘读入。替换脏页之前先写回旧页面，避免覆盖尚未落盘的数据。
-
-`unpin_page()` 对有效且已固定的页面减少一次引用计数，并按参数设置脏标记；计数降到零时才把帧交给替换器。`delete_page()` 只删除未固定页面，清理页表和帧状态后将帧归还空闲链表。`flush_page()` 写回指定页面并清除脏标记；`flush_all_pages(fd)` 只处理该文件在缓冲池中的页面。整个缓冲池状态变更由互斥锁保护。
-
-涉及的实验接口：构造函数、`find_victim_page()`、`update_page()`、`new_page()`、`fetch_page()`、`unpin_page()`、`delete_page()`、`flush_page()`、`flush_all_pages()`。关键实现见 [buffer_pool_manager.cpp](../src/storage/buffer_pool_manager.cpp)
-
-**页面状态转换的关键代码及注释**
-
+**update_page():**
 `update_page()` 先处理旧帧中的脏数据，再清理旧映射、重置帧并登记新映射：
-
 ```cpp
 // 1. 脏页写回原来的位置
 if (page->is_dirty_) {
@@ -284,8 +277,9 @@ page->is_dirty_   = false;     // 重置 is_dirty
 page_table_[new_page_id] = new_frame_id;
 ```
 
+
+**fetch_page(...):**
 `fetch_page()` 命中页表时，若帧原本未固定，就先将它从替换器移除，再增加引用计数；未命中则寻找空闲帧或 LRU 候选帧：
-**fetch_page(...)**
 ```cpp
 // 整个流程原子化
 std::scoped_lock lock{latch_};
@@ -325,8 +319,9 @@ page->is_dirty_ = false;
 page_table_[page_id] = frame_id;
 ```
 
-`new_page()` 同样先找帧；分配新页号后清空帧数据、固定新页并将新 `PageId` 返回给调用者。替换旧页面时同样要先写回脏内容：此函数还会校验目标文件描述符并检查淘汰帧状态。下面是容易遗漏的脏页写回和旧映射清理分支：
 
+**new_page():**
+`new_page()` 同样先找帧；分配新页号后清空帧数据、固定新页并将新 `PageId` 返回给调用者。替换旧页面时同样要先写回脏内容：此函数会校验目标文件描述符并检查淘汰帧状态。
 ```cpp
 int fd = page_id->fd;
 if (fd < 0) {
@@ -347,8 +342,9 @@ if (page->get_page_id().page_no != INVALID_PAGE_ID) {
 }
 ```
 
-`unpin_page()` 对无效页面或已经归零的固定计数返回 `false`；页面变脏时只置位，计数归零才进入 LRU 候选集合：
 
+**unpin_page():**
+`unpin_page()` 对无效页面或已经归零的固定计数返回 `false`；页面变脏时只置位，计数归零才进入 LRU 候选集合：
 ```cpp
 // 若目标页的pin_count<=0则返回false，否则取消一次固定
 std::scoped_lock lock{latch_};
@@ -370,8 +366,9 @@ if (page->pin_count_ == 0) {
 return true;
 ```
 
-`delete_page()` 不删除仍被固定的页面；若页面脏则先落盘，之后清页表、清候选状态并把帧归还空闲链表：实际更新顺序还包括重置页数据、页号、引用数和脏标记。注意，擦除 `unordered_map` 的迭代器后不应再读取该迭代器；源码中应核对帧号的保存时机。此处保留关键状态变化以说明删除流程：
 
+**delete_page():**
+`delete_page()` 不删除仍被固定的页面；若页面脏则先落盘，之后清页表、清候选状态并把帧归还空闲链表：实际更新顺序还包括重置页数据、页号、引用数和脏标记。此处引用关键状态变化相关代码以说明删除流程：
 ```cpp
 // 若目标页的pin_count不为0，则返回false
 if (page->pin_count_ > 0) {
@@ -389,8 +386,9 @@ page->is_dirty_ = false;
 free_list_.push_back(it->second);  // 帧归还
 ```
 
-`flush_page()` 对未驻留页面返回 `false`；驻留页面无论是否脏、是否固定都得强制写回。`flush_all_pages(fd)` 就只刷新指定文件中的脏页。两者都在访问页表和帧状态时持有缓冲池锁：`flush_all_pages(fd)` 遍历页表时用 `fd` 过滤文件；对于匹配页面，只有脏页需要实际写入：
 
+**flush_page():**
+`flush_page()` 对未驻留页面返回 `false`；驻留页面无论是否脏、是否固定都得强制写回。`flush_all_pages(fd)` 就只刷新指定文件中的脏页。两者都在访问页表和帧状态时持有缓冲池锁：`flush_all_pages(fd)` 遍历页表时用 `fd` 过滤文件；对于匹配页面，只有脏页需要实际写入：
 ```cpp
 std::scoped_lock lock{latch_};
 for (auto& [pid, frame_id] : page_table_) {
@@ -406,7 +404,12 @@ for (auto& [pid, frame_id] : page_table_) {
 }
 ```
 
-上述函数都对缓冲池状态变更加锁。`find_victim_page()`、`update_page()`、`new_page()`、`fetch_page()`、`unpin_page()`、`delete_page()`、`flush_page()`、`flush_all_pages()` 的完整实现细节见对应源码。
+总体来说，`new_page()` 申请新的磁盘页号，将选中的帧绑定到新页面并固定；`fetch_page()` 先查页表，命中时增加 `pin_count_`，未命中时申请帧、处理旧页并从磁盘读入。替换脏页之前先写回旧页面，避免覆盖尚未落盘的数据。
+
+`unpin_page()` 对有效且已固定的页面减少一次引用计数，并按参数设置脏标记；计数降到零时才把帧交给替换器。`delete_page()` 只删除未固定页面，清理页表和帧状态后将帧归还空闲链表。`flush_page()` 写回指定页面并清除脏标记；`flush_all_pages(fd)` 只处理该文件在缓冲池中的页面。整个缓冲池状态变更由互斥锁保护。
+
+涉及的实验接口：构造函数、`find_victim_page()`、`update_page()`、`new_page()`、`fetch_page()`、`unpin_page()`、`delete_page()`、`flush_page()`、`flush_all_pages()`。完整实现代码见链接 [buffer_pool_manager.cpp](https://github.com/OnlookerYi/rucbase-lab/blob/main/src/storage/buffer_pool_manager.cpp)
+
 
 ## 三．功能测试
 
