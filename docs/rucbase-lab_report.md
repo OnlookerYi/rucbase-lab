@@ -8,7 +8,10 @@
 
 提交时间：2026年12月27日
 
+**github链接**:
 [github项目链接](https://github.com/OnlookerYi/rucbase-lab)
+[实验报告md文件链接](https://github.com/OnlookerYi/rucbase-lab/docs/rucbase-lab_report.md)
+[读代码时的coding认识链接](https://github.com/OnlookerYi/rucbase-lab/docs/learning.md)
 
 ## 一．开发环境与开发工具
 
