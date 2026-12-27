@@ -34,3 +34,4 @@ CMakeUserPresets.json
 deps/*
 !deps/nlohmann/
 .dockerignore
+BufferPoolManagerTest_db/

@@ -21,7 +21,15 @@ bool LRUReplacer::victim(frame_id_t* frame_id) {
     //  利用lru_replacer中的LRUlist_,LRUHash_实现LRU策略
     //  选择合适的frame指定为淘汰页面,赋值给*frame_id
 
+    if (LRUlist_.empty()) {
+        return false;                       // 没有可淘汰页
+    }
+
+    *frame_id = LRUlist_.front();           // 取最近最久未使用的
+    LRUhash_.erase(LRUlist_.front());       // 先从哈希表移除
+    LRUlist_.pop_front();                   // 再从链表移除
     return true;
+    
 }
 
 /**
@@ -33,6 +41,11 @@ void LRUReplacer::pin(frame_id_t frame_id) {
     // Todo:
     // 固定指定id的frame
     // 在数据结构中移除该frame
+    auto it = LRUhash_.find(frame_id);
+    if (it != LRUhash_.end()) {
+        LRUlist_.erase(it->second) ;  // 从链表中移除
+        LRUhash_.erase(it);           // 从哈希表中移除
+    }
 }
 
 /**
@@ -43,6 +56,18 @@ void LRUReplacer::unpin(frame_id_t frame_id) {
     // Todo:
     //  支持并发锁
     //  选择一个frame取消固定
+    std::scoped_lock lock{latch_};
+    if (LRUhash_.count(frame_id)) {
+        return;                             // 已经在候选集里，不要重复插入
+    }
+
+    if (LRUlist_.size() >= max_size_) {
+        return;                             // 已达上限，交给 buffer pool 先 victim
+    }
+
+    LRUlist_.push_back(frame_id);                      // 放到最近使用端(尾部back)
+    LRUhash_[frame_id] = std::prev(LRUlist_.end());    // 记录它的位置
+
 }
 
 /**
